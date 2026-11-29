@@ -32,7 +32,7 @@ tcp_keepalive_probe = 3
 # 所有端口统一 15 秒连接超时
 tcp_timeout = 15
 # 长时间无 UDP 数据时不回收关联
-udp_idle_timeout = 300
+udp_idle_timeout = 0
 
 [reload]
 watch_interval = 60
