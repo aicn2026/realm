@@ -1,0 +1,232 @@
+# ============================================================
+#  realm 配置文件  /etc/realm/config.toml
+#  保存后 2 秒内自动生效, 没改动的规则不会断线 (热重载)
+#  手动立即生效: realm reload      查看修改日志: realm changelog
+#  配置写错时不会生效, 继续使用旧配置, 原因写在修改日志里
+#  "#" 开头的内容是注释, 不起作用
+# ============================================================
+
+# ---------------- 运行日志 (realm 自身的报错信息) ----------------
+[log]
+# 日志级别: off(关闭) / error(只记录错误) / warn / info / debug(最详细)
+level = "error"
+# 日志写到哪个文件, 写 "stdout" 则输出到 systemd 日志 (journalctl -u realm)
+output = "/var/log/realm.tls.log"
+
+# ---------------- 域名解析 (目标写域名时使用) ----------------
+[dns]
+# 解析方式:
+#   ipv4_only       只用 IPv4
+#   ipv6_only       只用 IPv6
+#   ipv4_then_ipv6  优先 IPv4, 没有再用 IPv6
+#   ipv6_then_ipv4  优先 IPv6, 没有再用 IPv4
+#   ipv4_and_ipv6   两种都用
+mode = "ipv4_then_ipv6"
+# 向 DNS 服务器查询走的协议: udp / tcp / tcp_and_udp
+protocol = "tcp_and_udp"
+# 使用的 DNS 服务器, 不写则使用系统的 /etc/resolv.conf
+nameservers = ["1.1.1.1:53", "8.8.8.8:53"]
+# 解析结果最短缓存多少秒, 最长缓存多少秒
+# 最长缓存决定了 DDNS 域名换 IP 后, 新连接最多多久后用上新 IP
+min_ttl = 30
+max_ttl = 60
+# 最多缓存多少个域名的解析结果
+cache_size = 256
+
+# ---------------- 全局网络参数 (所有端口通用, 可在端口里单独覆盖) ----------------
+[network]
+# true = 不转发 TCP. vless(reality)、ss 走 TCP, 所以必须是 false
+no_tcp = false
+# true = 转发 UDP. tuic、hy2 走 UDP (QUIC), ss 的 UDP 也需要
+use_udp = true
+# TCP 保活: 连接空闲多少秒后开始探测对方是否还在
+tcp_keepalive = 15
+# TCP 保活: 连续探测失败多少次后断开连接
+tcp_keepalive_probe = 3
+# UDP 空闲多少秒 (用户那边一直没有数据) 后释放, 0 = 永不释放
+udp_idle_timeout = 300
+
+# ---------------- 热重载、修改日志、DDNS ----------------
+[reload]
+# 每隔多少秒检查一次本文件是否修改, 0 = 关闭自动检查 (realm reload 仍可用)
+watch_interval = 2
+# 每隔多少秒重新解析一次目标域名, IP 变了自动切换并记录, 0 = 关闭
+ddns_interval = 60
+# 规则修改日志, 写 "off" 关闭
+change_log = "/var/log/realm/change.log"
+# DDNS 变动日志, 写 "off" 关闭
+ddns_log = "/var/log/realm/ddns_change.log"
+
+# ============================================================
+#  443 端口: 按 SNI 分流 (TCP 和 UDP 都转发)
+#  用户连 443 时, 根据客户端里填的 SNI 决定转发到哪个落地
+#  每个落地的每个协议都要用不同的 SNI, 客户端填的 SNI 必须和下面一致
+# ============================================================
+[[endpoints]]
+# 监听地址, 0.0.0.0 表示本机所有 IPv4 地址
+listen = "0.0.0.0:443"
+# 只在这个网卡上监听, 安装时自动改成本机的出网网卡; 不需要可以删掉这一行
+listen_interface = "eth0"
+# 兜底目标: SNI 没有匹配上的连接 (比如别人扫描) 都转给它
+remote = "meeting.tencent.com:443"
+# 等待客户端发来 SNI 的最长时间 (秒), 超时就转给兜底目标
+sni_timeout = 3
+
+# 这个端口自己的网络参数, 会覆盖上面的全局参数
+[endpoints.network]
+# 连接落地的超时 (秒), 超过就放弃
+tcp_timeout = 15
+# true = 转发时在数据前加 PROXY 头, 让落地看到用户真实 IP
+# 落地必须开启接收 PROXY 头才能用, 否则会连不上; hy2/tuic 不支持, 所以保持关闭
+# send_proxy = true
+# 从本机哪个 IP 连接落地 (本机有多个 IP 时使用)
+# through = "172.16.233.2"
+
+# SNI 分流规则, 格式: "SNI" = "落地地址:端口"
+# 落地地址可以写 IP 或域名 (域名换 IP 会自动跟随并记录 DDNS 日志)
+# 暂停一条规则: 行首加 #
+[endpoints.sni]
+# 韩国
+"cdn1.meeting.tencent.com"       = "152.67.223.51:1001"   # 原 1001 端口
+"cdn2.meeting.tencent.com"       = "134.185.105.52:1002"   # 原 1002 端口
+"cdn3.meeting.tencent.com"       = "140.245.77.181:1003"   # 原 1003 端口
+"cdn4.meeting.tencent.com"       = "158.180.90.239:1004"   # 原 1004 端口
+"cdn5.meeting.tencent.com"       = "144.24.64.180:1005"   # 原 1005 端口
+"cdn6.meeting.tencent.com"       = "146.56.104.229:1006"   # 原 1006 端口
+"cdn7.meeting.tencent.com"       = "144.24.91.152:1007"   # 原 1007 端口
+"cdn8.meeting.tencent.com"       = "144.24.76.73:1008"   # 原 1008 端口
+"cdn9.meeting.tencent.com"       = "144.24.93.188:1009"   # 原 1009 端口
+"cdn10.meeting.tencent.com"      = "168.107.31.182:1010"   # 原 1010 端口
+"cdn11.meeting.tencent.com"      = "168.110.101.81:1011"   # 原 1011 端口
+"cdn12.meeting.tencent.com"      = "152.67.223.51:1012"   # 原 1012 端口
+"cdn13.meeting.tencent.com"      = "168.107.12.191:1013"   # 原 1013 端口
+"cdn14.meeting.tencent.com"      = "144.24.92.245:1014"   # 原 1014 端口
+"cdn15.meeting.tencent.com"      = "138.2.116.25:1015"   # 原 1015 端口
+"cdn16.meeting.tencent.com"      = "168.107.7.166:1016"   # 原 1016 端口
+"cdn17.meeting.tencent.com"      = "134.185.123.167:1017"   # 原 1017 端口
+"cdn18.meeting.tencent.com"      = "168.110.117.184:1018"   # 原 1018 端口
+"cdn19.meeting.tencent.com"      = "168.110.102.112:1019"   # 原 1019 端口
+"cdn20.meeting.tencent.com"      = "168.107.37.149:1020"   # 原 1020 端口
+"cdn21.meeting.tencent.com"      = "146.56.99.117:1021"   # 原 1021 端口
+"cdn22.meeting.tencent.com"      = "134.185.118.100:1022"   # 原 1022 端口
+"cdn23.meeting.tencent.com"      = "134.185.127.97:1023"   # 原 1023 端口
+"cdn24.meeting.tencent.com"      = "146.56.110.126:1024"   # 原 1024 端口
+"cdn25.meeting.tencent.com"      = "158.180.87.7:1025"   # 原 1025 端口
+"cdn26.meeting.tencent.com"      = "144.24.65.117:1026"   # 原 1026 端口
+"cdn27.meeting.tencent.com"      = "168.110.105.235:1027"   # 原 1027 端口
+"cdn28.meeting.tencent.com"      = "158.180.77.170:1028"   # 原 1028 端口
+"cdn29.meeting.tencent.com"      = "129.154.62.3:1029"   # 原 1029 端口
+"cdn30.meeting.tencent.com"      = "144.24.94.242:1030"   # 原 1030 端口
+"cdn31.meeting.tencent.com"      = "138.2.127.20:1031"   # 原 1031 端口
+"cdn32.meeting.tencent.com"      = "168.107.23.204:1032"   # 原 1032 端口
+"cdn33.meeting.tencent.com"      = "129.154.57.16:1033"   # 原 1033 端口
+"cdn34.meeting.tencent.com"      = "146.56.114.48:1034"   # 原 1034 端口
+"cdn35.meeting.tencent.com"      = "134.185.126.17:1035"   # 原 1035 端口
+"cdn36.meeting.tencent.com"      = "152.69.227.205:1036"   # 原 1036 端口
+"cdn37.meeting.tencent.com"      = "152.69.234.119:1037"   # 原 1037 端口
+"cdn38.meeting.tencent.com"      = "168.107.1.244:1038"   # 原 1038 端口
+"cdn39.meeting.tencent.com"      = "168.107.25.213:1039"   # 原 1039 端口
+"cdn40.meeting.tencent.com"      = "144.24.67.214:1040"   # 原 1040 端口
+"cdn41.meeting.tencent.com"      = "168.107.63.4:1041"   # 原 1041 端口
+"cdn42.meeting.tencent.com"      = "152.69.227.121:1042"   # 原 1042 端口
+"cdn43.meeting.tencent.com"      = "144.24.92.35:1043"   # 原 1043 端口
+"cdn44.meeting.tencent.com"      = "168.107.15.168:1044"   # 原 1044 端口
+"cdn45.meeting.tencent.com"      = "150.230.250.69:1045"   # 原 1045 端口
+"cdn46.meeting.tencent.com"      = "129.154.61.45:1046"   # 原 1046 端口
+"cdn47.meeting.tencent.com"      = "168.110.100.49:1047"   # 原 1047 端口
+"cdn48.meeting.tencent.com"      = "168.110.124.45:1048"   # 原 1048 端口
+"cdn49.meeting.tencent.com"      = "146.56.109.206:1049"   # 原 1049 端口
+"cdn50.meeting.tencent.com"      = "150.230.248.97:1050"   # 原 1050 端口
+"cdn51.meeting.tencent.com"      = "158.180.93.254:1051"   # 原 1051 端口
+"cdn52.meeting.tencent.com"      = "168.107.33.214:1052"   # 原 1052 端口
+"cdn53.meeting.tencent.com"      = "168.107.21.56:1053"   # 原 1053 端口
+"cdn58.meeting.tencent.com"      = "krs-a2-kt-3-10.lcsys.cfd:1058"   # 原 1058 端口
+"cdn59.meeting.tencent.com"      = "krs-a2-kt-3-10.lcsys.cfd:1059"   # 原 1059 端口
+"cdn60.meeting.tencent.com"      = "krs-a2-kt-3-10.lcsys.cfd:1060"   # 原 1060 端口
+"cdn61.meeting.tencent.com"      = "krs-a2-kt-6-1.lcsys.cfd:1061"   # 原 1061 端口
+"cdn62.meeting.tencent.com"      = "krs-a2-kt-6-2.lcsys.cfd:1062"   # 原 1062 端口
+"cdn63.meeting.tencent.com"      = "krs-a2-kt-6-2.lcsys.cfd:1063"   # 原 1063 端口
+"cdn64.meeting.tencent.com"      = "35.86.78.47:1064"   # 原 1064 端口
+"cdn65.meeting.tencent.com"      = "54.187.157.186:1065"   # 原 1065 端口
+"cdn66.meeting.tencent.com"      = "112.162.188.14:1066"   # 原 1066 端口
+"cdn67.meeting.tencent.com"      = "krs-a2-kt-8-11.lcsys.cfd:1067"   # 原 1067 端口
+"cdn68.meeting.tencent.com"      = "krs-a2-kt-8-12.lcsys.cfd:1068"   # 原 1068 端口
+"cdn69.meeting.tencent.com"      = "krs-a2-kt-8-13.lcsys.cfd:1069"   # 原 1069 端口
+"cdn70.meeting.tencent.com"      = "krs-a2-kt-9-4.lcsys.cfd:1070"   # 原 1070 端口
+"cdn71.meeting.tencent.com"      = "krs-a2-kt-9-1.lcsys.cfd:1071"   # 原 1071 端口
+"cdn72.meeting.tencent.com"      = "krs-a2-kt-9-2.lcsys.cfd:1072"   # 原 1072 端口
+"cdn73.meeting.tencent.com"      = "krs-a2-kt-9-3.lcsys.cfd:1073"   # 原 1073 端口
+"cdn74.meeting.tencent.com"      = "krs-a2-kt-8-12.lcsys.cfd:1074"   # 原 1074 端口
+"cdn75.meeting.tencent.com"      = "krs-a2-kt-5-9.lcsys.cfd:1075"   # 原 1075 端口
+"cdn76.meeting.tencent.com"      = "52.78.156.97:1076"   # 原 1076 端口
+"cdn77.meeting.tencent.com"      = "3.36.48.13:1077"   # 原 1077 端口
+"cdn78.meeting.tencent.com"      = "52.79.198.6:1078"   # 原 1078 端口
+"cdn79.meeting.tencent.com"      = "43.201.250.137:1079"   # 原 1079 端口
+"cdn80.meeting.tencent.com"      = "43.203.170.121:1080"   # 原 1080 端口
+"cdn81.meeting.tencent.com"      = "43.203.209.224:1081"   # 原 1081 端口
+"cdn82.meeting.tencent.com"      = "43.201.147.247:1082"   # 原 1082 端口
+"cdn83.meeting.tencent.com"      = "3.36.115.53:1083"   # 原 1083 端口
+"cdn84.meeting.tencent.com"      = "13.124.220.202:1084"   # 原 1084 端口
+"cdn85.meeting.tencent.com"      = "43.201.56.204:1085"   # 原 1085 端口
+"cdn86.meeting.tencent.com"      = "43.202.64.164:1086"   # 原 1086 端口
+"cdn87.meeting.tencent.com"      = "43.201.17.107:1087"   # 原 1087 端口
+"cdn88.meeting.tencent.com"      = "43.202.49.196:1088"   # 原 1088 端口
+"cdn89.meeting.tencent.com"      = "3.36.60.118:1089"   # 原 1089 端口
+"cdn90.meeting.tencent.com"      = "43.203.211.255:1090"   # 原 1090 端口
+"cdn91.meeting.tencent.com"      = "13.125.233.231:1091"   # 原 1091 端口
+"cdn93.meeting.tencent.com"      = "54.180.229.44:1093"   # 原 1093 端口
+"cdn94.meeting.tencent.com"      = "54.180.163.158:1094"   # 原 1094 端口
+"cdn95.meeting.tencent.com"      = "43.201.0.217:1095"   # 原 1095 端口
+"cdn96.meeting.tencent.com"      = "54.180.128.147:1096"   # 原 1096 端口
+"cdn97.meeting.tencent.com"      = "3.34.252.202:1097"   # 原 1097 端口
+"cdn98.meeting.tencent.com"      = "13.125.87.157:1098"   # 原 1098 端口
+"cdn99.meeting.tencent.com"      = "15.165.235.175:1099"   # 原 1099 端口
+"cdn100.meeting.tencent.com"     = "3.38.94.5:1100"   # 原 1100 端口
+"cdn101.meeting.tencent.com"     = "52.78.99.39:1101"   # 原 1101 端口
+"cdn102.meeting.tencent.com"     = "3.38.193.223:1102"   # 原 1102 端口
+"cdn103.meeting.tencent.com"     = "43.201.58.189:1103"   # 原 1103 端口
+"cdn104.meeting.tencent.com"     = "13.124.54.141:1104"   # 原 1104 端口
+"cdn105.meeting.tencent.com"     = "krs-a2-kt-10-10.lcsys.cfd:1105"   # 原 1105 端口
+"cdn109.meeting.tencent.com"     = "krs-a2-kt-5-7.lcsys.cfd:1109"   # 原 1109 端口
+"cdn110.meeting.tencent.com"     = "krs-a2-kt-4-13.lcsys.cfd:1110"   # 原 1110 端口
+# "cdn111.meeting.tencent.com"     = "43.203.141.210:1111"   # 原 1111 端口
+# "cdn112.meeting.tencent.com"     = "3.35.156.151:1112"   # 原 1112 端口
+"cdn113.meeting.tencent.com"     = "krs-a2-kt-5-1.lcsys.cfd:1113"   # 原 1113 端口
+"cdn114.meeting.tencent.com"     = "43.201.72.81:1114"   # 原 1114 端口
+"cdn115.meeting.tencent.com"     = "43.203.231.94:1115"   # 原 1115 端口
+"cdn116.meeting.tencent.com"     = "3.35.217.173:1116"   # 原 1116 端口
+"cdn117.meeting.tencent.com"     = "43.203.127.57:1117"   # 原 1117 端口
+"cdn118.meeting.tencent.com"     = "13.124.176.246:1118"   # 原 1118 端口
+"cdn119.meeting.tencent.com"     = "54.180.148.131:1119"   # 原 1119 端口
+"cdn120.meeting.tencent.com"     = "52.79.169.208:1120"   # 原 1120 端口
+"cdn121.meeting.tencent.com"     = "13.124.219.246:1121"   # 原 1121 端口
+"cdn122.meeting.tencent.com"     = "3.38.245.110:1122"   # 原 1122 端口
+"cdn123.meeting.tencent.com"     = "43.203.141.210:1123"   # 原 1123 端口
+"cdn124.meeting.tencent.com"     = "3.38.244.252:1124"   # 原 1124 端口
+"cdn125.meeting.tencent.com"     = "54.180.137.17:1125"   # 原 1125 端口
+"cdn127.meeting.tencent.com"     = "krs-a2-kt-3-11.lcsys.cfd:1127"   # 原 1127 端口
+"cdn129.meeting.tencent.com"     = "krs-a2-kt-5-9.lcsys.cfd:1129"   # 原 1129 端口
+"cdn131.meeting.tencent.com"     = "222.239.80.227:1131"   # 原 1131 端口
+"cdn133.meeting.tencent.com"     = "krs-a2-kt-10-8.lcsys.cfd:1133"   # 原 1133 端口
+"cdn137.meeting.tencent.com"     = "krs-a2-kt-10-12.lcsys.cfd:1137"   # 原 1137 端口
+"cdn138.meeting.tencent.com"     = "krs-a2-kt-10-13.lcsys.cfd:1138"   # 原 1138 端口
+"cdn139.meeting.tencent.com"     = "krs-a2-kt-10-11.lcsys.cfd:1139"   # 原 1139 端口
+"cdn140.meeting.tencent.com"     = "krs-a2-kt-11-1.lcsys.cfd:1140"   # 原 1140 端口
+"cdn141.meeting.tencent.com"     = "krs-a2-kt-11-2.lcsys.cfd:1141"   # 原 1141 端口
+"cdn142.meeting.tencent.com"     = "krs-a2-kt-11-3.lcsys.cfd:1142"   # 原 1142 端口
+"cdn145.meeting.tencent.com"     = "krs-a2-kt-11-7.lcsys.cfd:1145"   # 原 1145 端口
+"cdn146.meeting.tencent.com"     = "krs-a2-kt-11-8.lcsys.cfd:1146"   # 原 1146 端口
+"cdn147.meeting.tencent.com"     = "krs-a2-kt-11-10.lcsys.cfd:1147"   # 原 1147 端口
+"cdn148.meeting.tencent.com"     = "krs-a2-kt-11-11.lcsys.cfd:1148"   # 原 1148 端口
+"cdn149.meeting.tencent.com"     = "krs-a2-kt-11-13.lcsys.cfd:1149"   # 原 1149 端口
+"cdn150.meeting.tencent.com"     = "krs-a2-kt-11-12.lcsys.cfd:1150"   # 原 1150 端口
+"cdn151.meeting.tencent.com"     = "54.244.12.43:1151"   # 原 1151 端口
+"cdn152.meeting.tencent.com"     = "krs-a2-kt-11-9.lcsys.cfd:1152"   # 原 1152 端口
+
+# ============================================================
+#  普通端口转发示例 (不按 SNI, 端口收到什么就原样转给目标)
+#  需要时去掉下面 3 行前面的 # , 改成自己的端口和目标
+# ============================================================
+# [[endpoints]]
+# listen = "0.0.0.0:10000"
+# remote = "1.2.3.4:10000"

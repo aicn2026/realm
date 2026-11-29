@@ -28,16 +28,17 @@ impl SockMap {
     }
 
     #[inline]
-    pub fn find(&self, addr: &SocketAddr) -> Option<(Arc<UdpSocket>, SocketAddr, Arc<AtomicBool>)> {
-        // fetch the lock
+    pub fn len(&self) -> usize {
+        self.0.read().unwrap().len()
+    }
 
+    #[inline]
+    pub fn find(&self, addr: &SocketAddr) -> Option<(Arc<UdpSocket>, SocketAddr, Arc<AtomicBool>)> {
         let sockmap = self.0.read().unwrap();
 
         sockmap
             .get(addr)
             .map(|x| (x.socket.clone(), x.raddr, x.replied.clone()))
-
-        // drop the lock
     }
 
     #[inline]
@@ -47,7 +48,6 @@ impl SockMap {
         socket: Arc<UdpSocket>,
         raddr: SocketAddr,
     ) -> (Arc<AtomicU64>, Arc<AtomicBool>) {
-        // fetch the lock
         let mut sockmap = self.0.write().unwrap();
 
         let activity = Arc::new(AtomicU64::new(now_millis()));
@@ -63,27 +63,7 @@ impl SockMap {
             },
         );
 
-        // drop the lock
         (activity, replied)
-    }
-
-    #[inline]
-    pub fn find_or_insert<E, F>(
-        &self,
-        addr: &SocketAddr,
-        f: F,
-    ) -> Result<(Arc<UdpSocket>, SocketAddr, Arc<AtomicBool>), E>
-    where
-        F: FnOnce() -> Result<(Arc<UdpSocket>, SocketAddr), E>,
-    {
-        match self.find(addr) {
-            Some(x) => Ok(x),
-            None => {
-                let (socket, raddr) = f()?;
-                let (_, replied) = self.insert(*addr, socket.clone(), raddr);
-                Ok((socket, raddr, replied))
-            }
-        }
     }
 
     /// Mark client activity of an association.
@@ -106,13 +86,13 @@ impl SockMap {
         }
     }
 
+    /// Remove the association of `addr`, only if it still uses `socket`.
     #[inline]
-    pub fn remove(&self, addr: &SocketAddr) {
-        // fetch the lock
+    pub fn remove(&self, addr: &SocketAddr, socket: &Arc<UdpSocket>) {
         let mut sockmap = self.0.write().unwrap();
 
-        let _ = sockmap.remove(addr);
-
-        // drop the lock
+        if sockmap.get(addr).is_some_and(|x| Arc::ptr_eq(&x.socket, socket)) {
+            let _ = sockmap.remove(addr);
+        }
     }
 }

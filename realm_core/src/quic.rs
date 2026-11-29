@@ -218,6 +218,36 @@ impl Sniffer {
     }
 }
 
+/// Whether the datagram looks like a quic short header packet.
+pub fn is_short_header(datagram: &[u8]) -> bool {
+    datagram.len() > 1 && datagram[0] & 0xc0 == 0x40
+}
+
+/// Source connection id of a long header packet sent by the server, which is
+/// the destination connection id of the following client short header packets.
+pub fn long_header_scid(datagram: &[u8]) -> Option<&[u8]> {
+    if datagram.len() < 7 || datagram[0] & 0x80 == 0 {
+        return None;
+    }
+
+    // version negotiation
+    if datagram[1..5] == [0, 0, 0, 0] {
+        return None;
+    }
+
+    let dcid_len = datagram[5] as usize;
+    let scid_pos = 6 + dcid_len;
+    let scid_len = *datagram.get(scid_pos)? as usize;
+    if scid_len == 0 || scid_len > MAX_CID_LEN {
+        return None;
+    }
+
+    datagram.get(scid_pos + 1..scid_pos + 1 + scid_len)
+}
+
+/// Max connection id length of quic v1.
+pub const MAX_CID_LEN: usize = 20;
+
 struct InitialKeys {
     key: [u8; 16],
     iv: [u8; 12],
@@ -368,17 +398,33 @@ struct CryptoAssembler {
 
 impl CryptoAssembler {
     fn insert(&mut self, offset: u64, data: &[u8]) {
-        if offset <= self.buf.len() as u64 {
-            let skip = (self.buf.len() as u64 - offset) as usize;
-            if skip < data.len() {
-                self.buf.extend_from_slice(&data[skip..]);
+        if offset > self.buf.len() as u64 {
+            // retransmitted or overlapping fragments: keep the longest one per offset
+            match self.pending.get(&offset) {
+                Some(old) if old.len() >= data.len() => {}
+                _ => {
+                    self.pending.insert(offset, data.to_vec());
+                }
             }
-        } else {
-            self.pending.entry(offset).or_default().extend_from_slice(data);
+            return;
         }
 
-        while let Some(data) = self.pending.remove(&(self.buf.len() as u64)) {
-            self.buf.extend_from_slice(&data);
+        self.append(offset, data);
+
+        while let Some((&offset, _)) = self.pending.first_key_value() {
+            if offset > self.buf.len() as u64 {
+                break;
+            }
+            let data = self.pending.remove(&offset).unwrap();
+            self.append(offset, &data);
+        }
+    }
+
+    /// Append the part of `data` beyond the contiguous buffer, `offset` must not exceed it.
+    fn append(&mut self, offset: u64, data: &[u8]) {
+        let skip = (self.buf.len() as u64 - offset) as usize;
+        if skip < data.len() {
+            self.buf.extend_from_slice(&data[skip..]);
         }
     }
 
@@ -501,6 +547,41 @@ mod tests {
         let mut sniffer = Sniffer::new();
         assert_eq!(sniffer.feed(&first), Sniff::Pending);
         assert_eq!(sniffer.feed(&second), Sniff::Complete(Some("frag.test".to_string())));
+    }
+
+    #[test]
+    fn sniff_duplicated_fragments() {
+        let dcid = [4u8, 4, 4, 4, 4, 4, 4, 4];
+        let hello = client_hello_handshake(Some("dup.test"));
+
+        let (a, b) = (20, 60);
+        let first = build_initial(VERSION_1, &dcid, &hello[..a], 2, 0);
+        let second = build_initial(VERSION_1, &dcid, &hello[a..b], 3, a as u64);
+        let third = build_initial(VERSION_1, &dcid, &hello[b..], 4, b as u64);
+
+        // out of order, with the middle fragment retransmitted
+        let mut sniffer = Sniffer::new();
+        assert_eq!(sniffer.feed(&second), Sniff::Pending);
+        assert_eq!(sniffer.feed(&second), Sniff::Pending);
+        assert_eq!(sniffer.feed(&third), Sniff::Pending);
+        assert_eq!(sniffer.feed(&first), Sniff::Complete(Some("dup.test".to_string())));
+    }
+
+    #[test]
+    fn parse_long_header_scid() {
+        let mut packet = vec![0xc0u8];
+        packet.extend_from_slice(&VERSION_1.to_be_bytes());
+        packet.push(2);
+        packet.extend_from_slice(&[1, 2]);
+        packet.push(4);
+        packet.extend_from_slice(&[9, 8, 7, 6]);
+        packet.extend_from_slice(&[0u8; 16]);
+        assert_eq!(long_header_scid(&packet), Some(&[9u8, 8, 7, 6][..]));
+
+        // short header
+        assert_eq!(long_header_scid(&[0x40u8; 32]), None);
+        assert!(is_short_header(&[0x40u8; 32]));
+        assert!(!is_short_header(&packet));
     }
 
     #[test]

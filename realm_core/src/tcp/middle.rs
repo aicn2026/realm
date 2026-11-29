@@ -14,24 +14,19 @@ use super::proxy;
 use super::transport;
 
 use crate::trick::Ref;
+use crate::live::RouteState;
 use crate::endpoint::{RemoteAddr, ConnectOpts};
+
+/// Connect to the remote and relay, until finished or the route is replaced.
+/// `prefix` holds bytes already read from the client, replayed to the remote.
 #[allow(unused)]
 pub async fn connect_and_relay(
-    local: TcpStream,
-    raddr: Ref<RemoteAddr>,
-    conn_opts: Ref<ConnectOpts>,
-    extra_raddrs: Ref<Vec<RemoteAddr>>,
-) -> Result<()> {
-    connect_and_relay_with_prefix(local, raddr, conn_opts, extra_raddrs, None).await
-}
-
-#[allow(unused)]
-pub async fn connect_and_relay_with_prefix(
     mut local: TcpStream,
     raddr: Ref<RemoteAddr>,
     conn_opts: Ref<ConnectOpts>,
     extra_raddrs: Ref<Vec<RemoteAddr>>,
     prefix: Option<Vec<u8>>,
+    route: &RouteState,
 ) -> Result<()> {
     let ConnectOpts {
         #[cfg(feature = "proxy")]
@@ -86,7 +81,12 @@ pub async fn connect_and_relay_with_prefix(
 
     // connect!
     let mut remote = socket::connect(raddr, conn_opts.as_ref()).await?;
-    log::info!("[tcp]{} => {} as {}", local.peer_addr()?, raddr, remote.peer_addr()?);
+    let peer = remote.peer_addr()?;
+    let client = local.peer_addr()?;
+    log::info!("[tcp]{} => {} as {}", client, raddr, peer);
+
+    // closed when the route is replaced, or its remote ip changes
+    let token = route.token_for(peer.ip());
 
     // after connected
     // ..
@@ -96,7 +96,7 @@ pub async fn connect_and_relay_with_prefix(
     }
 
     // relay
-    let res = {
+    let relay = async {
         #[cfg(feature = "transport")]
         {
             if let Some((ac, cc)) = transport {
@@ -114,6 +114,14 @@ pub async fn connect_and_relay_with_prefix(
         #[cfg(not(feature = "transport"))]
         {
             plain::run_relay(local, remote, prefix).await
+        }
+    };
+
+    let res = tokio::select! {
+        x = relay => x,
+        _ = token.cancelled() => {
+            log::info!("[tcp]{} => {} as {}, closed by rule change", client, raddr, peer);
+            Ok(())
         }
     };
 

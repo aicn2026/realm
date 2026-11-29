@@ -490,6 +490,83 @@ async fn quic_sni_with_send_proxy() {
 }
 
 #[tokio::test]
+async fn quic_nat_rebinding_by_connection_id() {
+    let _ = env_logger::try_init();
+
+    let route_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let route_addr = route_sock.local_addr().unwrap();
+    let default_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let default_addr = default_sock.local_addr().unwrap();
+
+    // the server answers with a long header packet carrying its connection id
+    let scid = [0xaau8; 8];
+    let mut reply = vec![0xe0u8];
+    reply.extend_from_slice(&VERSION_1.to_be_bytes());
+    reply.push(0); // dcid length
+    reply.push(scid.len() as u8);
+    reply.extend_from_slice(&scid);
+    reply.extend_from_slice(&[0u8; 16]);
+
+    let route_backend = tokio::spawn(async move {
+        let mut got = Vec::new();
+        let mut buf = vec![0u8; 4096];
+
+        for _ in 0..2 {
+            let Ok(Ok((n, peer))) = tokio::time::timeout(Duration::from_secs(5), route_sock.recv_from(&mut buf)).await
+            else {
+                break;
+            };
+            got.push(buf[..n].to_vec());
+            route_sock.send_to(&reply, peer).await.unwrap();
+        }
+
+        got
+    });
+
+    let port = free_port();
+    tokio::spawn(run_udp(endpoint(port, default_addr, route_addr)));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let realm: SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
+    let mut resp = [0u8; 64];
+
+    // handshake from the original client address
+    let cli = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let packet = build_initial(&[1u8; 8], &client_hello("a.test"), 2, 0);
+    cli.send_to(&packet, realm).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), cli.recv_from(&mut resp))
+        .await
+        .unwrap()
+        .unwrap();
+
+    // the client address changed (new source port), short header with the server's id
+    let rebound = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut short = vec![0x40u8];
+    short.extend_from_slice(&scid);
+    short.extend_from_slice(&[7u8; 32]);
+    rebound.send_to(&short, realm).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), rebound.recv_from(&mut resp))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(route_backend.await.unwrap(), vec![packet, short]);
+
+    // short header of an unknown connection is dropped, never sent to the default route
+    let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut unknown = vec![0x40u8];
+    unknown.extend_from_slice(&[0xbbu8; 40]);
+    stranger.send_to(&unknown, realm).await.unwrap();
+
+    let mut buf = [0u8; 64];
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), default_sock.recv_from(&mut buf))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn quic_sni_fragmented() {
     let _ = env_logger::try_init();
 

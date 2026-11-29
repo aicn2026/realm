@@ -62,15 +62,20 @@ pub struct SniRoutes {
 impl SniRoutes {
     /// Find a route by server name: exact match first, then wildcard (`*.example.com`).
     pub fn find(&self, server_name: &str) -> Option<&SniRoute> {
+        self.find_index(server_name).map(|i| &self.routes[i])
+    }
+
+    /// Same as [`find`](Self::find), but returns the index of the route.
+    pub fn find_index(&self, server_name: &str) -> Option<usize> {
         let name = server_name.to_ascii_lowercase();
 
-        if let Some(route) = self.routes.iter().find(|route| route.server_name == name) {
-            return Some(route);
+        if let Some(i) = self.routes.iter().position(|route| route.server_name == name) {
+            return Some(i);
         }
 
         self.routes
             .iter()
-            .find(|route| wildcard_match(&route.server_name, &name))
+            .position(|route| wildcard_match(&route.server_name, &name))
     }
 }
 

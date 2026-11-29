@@ -2,7 +2,8 @@ use std::env;
 use cfg_if::cfg_if;
 
 use realm::cmd;
-use realm::conf::{Config, FullConf, LogConf, DnsConf, EndpointInfo};
+use realm::conf::{CmdOverride, Config, FullConf, LogConf, DnsConf};
+use realm::manager::{self, Manager};
 use realm::ENV_CONFIG;
 
 cfg_if! {
@@ -22,10 +23,11 @@ cfg_if! {
 }
 
 fn main() {
-    let conf = 'blk: {
+    // the config file (or directory) is reloaded at runtime, others are not
+    let (conf, conf_path, opts) = 'blk: {
         if let Ok(conf_str) = env::var(ENV_CONFIG) {
             if let Ok(conf) = FullConf::from_conf_str(&conf_str) {
-                break 'blk conf;
+                break 'blk (conf, None, CmdOverride::default());
             }
         };
 
@@ -33,40 +35,37 @@ fn main() {
         match cmd::scan() {
             CmdInput::Endpoint(ep, opts) => {
                 let mut conf = FullConf::default();
-                conf.add_endpoint(ep).apply_global_opts().apply_cmd_opts(opts);
-                conf
+                conf.add_endpoint(ep);
+                (conf, None, opts)
             }
-            CmdInput::Config(conf, opts) => {
-                let mut conf = FullConf::from_conf_file(&conf);
-                conf.apply_global_opts().apply_cmd_opts(opts);
-                conf
-            }
+            CmdInput::Config(path, opts) => (FullConf::from_conf_file(&path), Some(path), opts),
             CmdInput::None => std::process::exit(0),
         }
     };
 
-    start_from_conf(conf);
+    start_from_conf(conf, conf_path, opts);
 }
 
-fn start_from_conf(full: FullConf) {
-    let FullConf {
-        log: log_conf,
-        dns: dns_conf,
-        endpoints: endpoints_conf,
-        ..
-    } = full;
+fn start_from_conf(full: FullConf, conf_path: Option<String>, opts: CmdOverride) {
+    let mut log_conf = full.log.clone();
+    log_conf.rst_field(&opts.log);
+    let mut dns_conf = full.dns.clone();
+    dns_conf.rst_field(&opts.dns);
 
     setup_log(log_conf);
     setup_dns(dns_conf);
     setup_transport();
 
-    let endpoints: Vec<EndpointInfo> = endpoints_conf
-        .into_iter()
-        .map(Config::build)
-        .inspect(|x| println!("inited: {}", x.endpoint))
-        .collect();
+    let prepared = manager::prepare(full, &opts).unwrap_or_else(|e| {
+        eprintln!("invalid config: {}", e);
+        std::process::exit(1)
+    });
 
-    execute(endpoints);
+    execute(async move {
+        let mut manager = Manager::new(conf_path, opts);
+        manager.start(prepared).await;
+        manager.run().await;
+    });
 }
 
 fn setup_log(log: LogConf) {
@@ -103,14 +102,14 @@ fn setup_transport() {
     }
 }
 
-fn execute(eps: Vec<EndpointInfo>) {
+fn execute(fut: impl std::future::Future<Output = ()>) {
     #[cfg(feature = "multi-thread")]
     {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(run(eps))
+            .block_on(fut)
     }
 
     #[cfg(not(feature = "multi-thread"))]
@@ -119,33 +118,6 @@ fn execute(eps: Vec<EndpointInfo>) {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(run(eps))
+            .block_on(fut)
     }
-}
-
-async fn run(endpoints: Vec<EndpointInfo>) {
-    use realm::core::tcp::run_tcp;
-    use realm::core::udp::run_udp;
-    use futures::future::join_all;
-
-    let mut workers = Vec::with_capacity(2 * endpoints.len());
-
-    for EndpointInfo {
-        endpoint,
-        no_tcp,
-        use_udp,
-    } in endpoints
-    {
-        if use_udp {
-            workers.push(tokio::spawn(run_udp(endpoint.clone())));
-        }
-
-        if !no_tcp {
-            workers.push(tokio::spawn(run_tcp(endpoint)));
-        }
-    }
-
-    workers.shrink_to_fit();
-
-    join_all(workers).await;
 }

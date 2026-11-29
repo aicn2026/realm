@@ -20,6 +20,9 @@ pub use endpoint::{EndpointConf, EndpointInfo};
 mod legacy;
 pub use legacy::LegacyConf;
 
+mod reload;
+pub use reload::ReloadConf;
+
 #[allow(clippy::too_long_first_doc_paragraph)]
 /// Conig Architecture
 /// cmd | file => LogConf => { level, output }
@@ -45,7 +48,7 @@ pub trait Config {
     fn from_cmd_args(matches: &ArgMatches) -> Self;
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct CmdOverride {
     pub log: LogConf,
     pub dns: DnsConf,
@@ -66,6 +69,10 @@ pub struct FullConf {
     #[serde(skip_serializing_if = "Config::is_empty")]
     pub network: NetConf,
 
+    #[serde(default)]
+    #[serde(skip_serializing_if = "ReloadConf::is_empty")]
+    pub reload: ReloadConf,
+
     pub endpoints: Vec<EndpointConf>,
 }
 
@@ -76,38 +83,58 @@ impl FullConf {
             log,
             dns,
             network,
+            reload: Default::default(),
             endpoints,
         }
     }
 
     pub fn from_conf_file(file: &str) -> Self {
-        let mtd = fs::metadata(file).unwrap_or_else(|e| panic!("failed to open {}: {}", file, e));
+        Self::try_from_conf_file(file).unwrap_or_else(|e| panic!("{}", e))
+    }
 
+    /// Read the raw content of a config file, or all config files of a directory.
+    pub fn read_conf_files(file: &str) -> Result<Vec<(String, String)>> {
+        let err = |path: &str, e| Error::other(format!("failed to open {}: {}", path, e));
+
+        let mtd = fs::metadata(file).map_err(|e| err(file, e))?;
         if mtd.is_file() {
-            let conf = fs::read_to_string(file).unwrap_or_else(|e| panic!("failed to open {}: {}", file, e));
-            match Self::from_conf_str(&conf) {
-                Ok(x) => return x,
-                Err(e) => panic!("failed to parse {}: {}", file, e),
-            }
+            let conf = fs::read_to_string(file).map_err(|e| err(file, e))?;
+            return Ok(vec![(file.to_string(), conf)]);
         }
 
-        let mut full_conf = FullConf::default();
-        for entry in WalkDir::new(file)
+        let mut entries: Vec<_> = WalkDir::new(file)
             .follow_links(true)
             .into_iter()
             .filter_entry(|e| e.file_name().to_str().is_some_and(|x| !x.starts_with('.')))
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
             .filter(|e| e.path().extension().is_some_and(|s| s == "toml" || s == "json"))
-        {
-            let conf_part = fs::read_to_string(entry.path())
-                .unwrap_or_else(|e| panic!("failed to open {}: {}", entry.path().to_string_lossy(), e));
+            .map(|e| e.path().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
 
-            let conf_part = Self::from_conf_str(&conf_part)
-                .unwrap_or_else(|e| panic!("failed to parse {}: {}", entry.path().to_string_lossy(), e));
+        entries
+            .into_iter()
+            .map(|path| {
+                let conf = fs::read_to_string(&path).map_err(|e| err(&path, e))?;
+                Ok((path, conf))
+            })
+            .collect()
+    }
+
+    /// Parse the content returned by [`read_conf_files`](Self::read_conf_files).
+    pub fn from_conf_files(files: &[(String, String)]) -> Result<Self> {
+        let mut full_conf = FullConf::default();
+        for (path, conf) in files {
+            let conf_part =
+                Self::from_conf_str(conf).map_err(|e| Error::other(format!("failed to parse {}: {}", path, e)))?;
             full_conf.take_fields(conf_part);
         }
-        full_conf
+        Ok(full_conf)
+    }
+
+    pub fn try_from_conf_file(file: &str) -> Result<Self> {
+        Self::from_conf_files(&Self::read_conf_files(file)?)
     }
 
     pub fn from_conf_str(s: &str) -> Result<Self> {
@@ -140,6 +167,7 @@ impl FullConf {
         self.log.take_field(&other.log);
         self.dns.take_field(&other.dns);
         self.network.take_field(&other.network);
+        self.reload.take_field(&other.reload);
         self.endpoints.extend(other.endpoints);
     }
 

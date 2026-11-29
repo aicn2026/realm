@@ -1,6 +1,7 @@
 pub mod cmd;
 pub mod conf;
 pub mod consts;
+pub mod manager;
 pub use realm_core as core;
 
 pub const VERSION: &str = match option_env!("REALM_VERSION") {

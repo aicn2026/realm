@@ -108,7 +108,7 @@ impl<'de> Deserialize<'de> for SniTargetConf {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct EndpointConf {
     pub listen: String,
 
@@ -159,7 +159,22 @@ pub struct EndpointConf {
     pub dns: DnsConf,
 }
 
+impl SniTargetConf {
+    /// The remote address of this target.
+    pub fn remote(&self) -> &str {
+        match self {
+            SniTargetConf::Addr(x) => x,
+            SniTargetConf::Detail { remote, .. } => remote,
+        }
+    }
+}
+
 impl EndpointConf {
+    /// Parse the listen address, without panicking.
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        self.listen.to_socket_addrs().ok()?.next()
+    }
+
     fn build_local(&self) -> SocketAddr {
         self.listen
             .to_socket_addrs()
