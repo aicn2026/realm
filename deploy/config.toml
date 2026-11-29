@@ -6,8 +6,8 @@ sni_timeout = 3
 
 [endpoints.sni]
 # 示例 SNI 规则（按需替换）
-"cdn1.meeting.tencent.com" = "127.0.0.1:1001"
-"cdn2.meeting.tencent.com" = "127.0.0.1:1002"
+# "cdn1.meeting.tencent.com" = "127.0.0.1:1001"
+# "cdn2.meeting.tencent.com" = "127.0.0.1:1002"
 
 # 普通端口转发示例（按需取消注释）
 # [[endpoints]]
