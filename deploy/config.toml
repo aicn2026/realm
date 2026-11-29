@@ -1,86 +1,41 @@
-# ============================================================
-#  realm 配置文件  /etc/realm/config.toml
-#  保存后最多 60 秒自动生效 (可改 watch_interval); 没改动的规则不会断线
-#  手动立即生效: realm reload
-#  查看规则日志: realm changelog     查看 DDNS 日志: realm ddnslog
-#  配置写错时不会生效, 继续使用旧配置, 原因写在规则日志里
-#  "#" 开头的内容是注释, 不起作用
-# ============================================================
+[[endpoints]]
+listen = "0.0.0.0:443"
+listen_interface = "eth0"
+remote = "meeting.tencent.com:443"
+sni_timeout = 3
 
-# ============================================================
-#  转发规则 (一行一条)  —— 必须写在最前面 (写在 [log]/[reload] 后面会被吃掉)
-#  - SNI 分流和普通端口转发可以一起写, 互不影响, 只要 listen 端口不重复
-#  - 暂停一条规则: 行首加 #
-#  - 改完后: 等最多 60 秒自动生效, 或执行 realm reload 立刻生效
-#
-#  443 SNI 分流字段说明:
-#    listen            监听地址
-#    listen_interface  只在这个网卡监听 (安装时会自动改成本机出网网卡, 不需要可删)
-#    remote            兜底目标: SNI 没匹配上时转给它
-#    sni_timeout       等待客户端 SNI 的最长时间 (秒)
-#    network.tcp_timeout  连接落地超时 (秒)
-#    sni               "客户端填的 SNI" = "落地地址:端口"  (可写 IP 或域名)
-#
-#  普通端口转发字段说明:
-#    listen / remote   监听端口 -> 目标地址:端口
-# ============================================================
-endpoints = [
-  # --- 443 按 SNI 分流 (示例, 取消注释并改成自己的规则) ---
-  # { listen = "0.0.0.0:443", listen_interface = "eth0", remote = "meeting.tencent.com:443", sni_timeout = 3, network = { tcp_timeout = 15 }, sni = { "cdn1.meeting.tencent.com" = "1.2.3.4:443", "cdn2.meeting.tencent.com" = "example.com:443" } },
+[endpoints.sni]
+# 示例 SNI 规则（按需替换）
+"cdn1.meeting.tencent.com" = "127.0.0.1:1001"
+"cdn2.meeting.tencent.com" = "127.0.0.1:1002"
 
-  # --- 普通端口转发 (示例, 一行一条) ---
-  # { listen = "0.0.0.0:10000", remote = "1.2.3.4:10000" },
-]
+# 普通端口转发示例（按需取消注释）
+# [[endpoints]]
+# listen = "0.0.0.0:10000"
+# remote = "127.0.0.1:10000"
 
-# ---------------- 运行日志 (realm 自身的报错信息) ----------------
 [log]
-# 日志级别: off(关闭) / error(只记录错误) / warn / info / debug(最详细)
 level = "error"
-# 日志写到哪个文件, 写 "stdout" 则输出到 systemd 日志 (journalctl -u realm)
 output = "/etc/realm/realm.log"
 
-# ---------------- 域名解析 (目标写域名时使用) ----------------
-# 不写 nameservers 时, 使用系统 DNS (/etc/resolv.conf)
-# 你系统如果已经配了加密 DNS, 这里保持默认即可
 [dns]
-# 解析方式:
-#   ipv4_only       只用 IPv4
-#   ipv6_only       只用 IPv6
-#   ipv4_then_ipv6  优先 IPv4, 没有再用 IPv6
-#   ipv6_then_ipv4  优先 IPv6, 没有再用 IPv4
-#   ipv4_and_ipv6   两种都用
 mode = "ipv4_only"
-# 向 DNS 服务器查询走的协议: udp / tcp / tcp_and_udp
-# protocol = "tcp_and_udp"
-# 指定 DNS 服务器示例 (写了就不用系统 DNS):
-# nameservers = ["1.1.1.1:53", "8.8.8.8:53"]
-# 解析结果最短缓存多少秒, 最长缓存多少秒
-# 最长缓存决定了 DDNS 域名换 IP 后, 新连接最多多久后用上新 IP
 min_ttl = 30
 max_ttl = 60
-# 最多缓存多少个域名的解析结果
 cache_size = 256
 
-# ---------------- 全局网络参数 (所有端口通用, 可在端口里单独覆盖) ----------------
 [network]
-# true = 不转发 TCP. vless(reality)、ss 走 TCP, 所以必须是 false
 no_tcp = false
-# true = 转发 UDP. tuic、hy2 走 UDP (QUIC), ss 的 UDP 也需要
 use_udp = true
-# TCP 保活: 连接空闲多少秒后开始探测对方是否还在
 tcp_keepalive = 15
-# TCP 保活: 连续探测失败多少次后断开连接
 tcp_keepalive_probe = 3
-# UDP 空闲多少秒 (用户那边一直没有数据) 后释放, 0 = 永不释放
+# 所有端口统一 15 秒连接超时
+tcp_timeout = 15
+# 长时间无 UDP 数据时不回收关联
 udp_idle_timeout = 300
 
-# ---------------- 热重载、修改日志、DDNS ----------------
 [reload]
-# 每隔多少秒检查一次本文件是否修改, 0 = 关闭自动检查 (realm reload 仍可用)
 watch_interval = 60
-# 每隔多少秒重新解析一次目标域名, IP 变了自动切换并记录, 0 = 关闭
 ddns_interval = 60
-# 规则修改日志 (格式对齐原 iptables 脚本), 写 "off" 关闭
 change_log = "/etc/realm/rule_change.log"
-# DDNS 变动日志, 写 "off" 关闭
 ddns_log = "/etc/realm/ddns_change.log"
