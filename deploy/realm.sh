@@ -98,8 +98,6 @@ show_new_log() {
     local before=$1
     if [[ "$(log_size)" -gt "$before" ]]; then
         tail -c +$((before + 1)) "$CHANGE_LOG"
-    else
-        echo -e "${yellow}暂未看到生效记录, 稍后可执行 realm changelog 查看${plain}"
     fi
 }
 
@@ -127,7 +125,6 @@ config() {
     local before_hash after_hash before
     before_hash=$(sha256sum "$CONF" | awk '{print $1}')
     before=$(log_size)
-    echo "提示: 保存后自动热重载, 没改动的规则不会断线"
     ${EDITOR:-vi} "$CONF"
     after_hash=$(sha256sum "$CONF" | awk '{print $1}')
 
