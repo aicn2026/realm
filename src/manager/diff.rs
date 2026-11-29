@@ -40,7 +40,9 @@ impl RouteChange {
             RouteChange::Changed { name, old, new } => {
                 format!("{} SNI {} 规则变化 ({} -> {})，已更新", what, name, old, new)
             }
-            RouteChange::Added { name, new } => format!("{} SNI {} 规则新增 ({})，已生效", what, name, new),
+            RouteChange::Added { name, new } => {
+                format!("{} SNI {} 规则变化 (无 -> {})，已更新", what, name, new)
+            }
             RouteChange::Removed { name, .. } => format!("{} SNI {} 规则失效，已清除", what, name),
             RouteChange::Timeout { old, new } => {
                 format!("{} sni_timeout 变化 ({}s -> {}s)，已更新", what, old, new)

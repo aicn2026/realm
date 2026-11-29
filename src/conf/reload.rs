@@ -1,15 +1,15 @@
 use serde::{Serialize, Deserialize};
 
 #[cfg(unix)]
-const DEFAULT_CHANGE_LOG: &str = "/var/log/realm/change.log";
+const DEFAULT_CHANGE_LOG: &str = "/etc/realm/rule_change.log";
 #[cfg(unix)]
-const DEFAULT_DDNS_LOG: &str = "/var/log/realm/ddns_change.log";
+const DEFAULT_DDNS_LOG: &str = "/etc/realm/ddns_change.log";
 #[cfg(not(unix))]
-const DEFAULT_CHANGE_LOG: &str = "realm_change.log";
+const DEFAULT_CHANGE_LOG: &str = "rule_change.log";
 #[cfg(not(unix))]
-const DEFAULT_DDNS_LOG: &str = "realm_ddns_change.log";
+const DEFAULT_DDNS_LOG: &str = "ddns_change.log";
 
-const DEFAULT_WATCH_INTERVAL: u64 = 2;
+const DEFAULT_WATCH_INTERVAL: u64 = 60;
 const DEFAULT_DDNS_INTERVAL: u64 = 60;
 
 /// Hot reload, change log and ddns watch options.

@@ -185,7 +185,7 @@ impl Manager {
         let mut failed = 0;
         for (laddr, (conf, info)) in prepared.endpoints {
             println!("inited: {}", info.endpoint);
-            if !self.add(laddr, conf, info, false) {
+            if !self.add(laddr, conf, info, true) {
                 failed += 1;
             }
         }
@@ -198,15 +198,17 @@ impl Manager {
     }
 
     /// Start an endpoint, returns whether it succeeded.
+    ///
+    /// When `log_added` is true, write iptables-style lines:
+    /// `端口 X 规则变化 (无 -> target)，已更新`
     fn add(&mut self, laddr: SocketAddr, conf: EndpointConf, info: EndpointInfo, log_added: bool) -> bool {
         let what = label(&laddr);
-        let desc = describe(&conf);
         let endpoint = info.endpoint.clone();
 
         let (entry, ok) = match start(info) {
             Ok((live, workers)) => {
                 if log_added {
-                    self.change_log.write(&format!("{} 规则新增 ({})，已生效", what, desc));
+                    self.log_rule_added(&what, &conf);
                 }
                 (
                     Entry {
@@ -234,6 +236,28 @@ impl Manager {
 
         self.endpoints.insert(laddr, entry);
         ok
+    }
+
+    /// First load / newly added rules, same wording as the old iptables script.
+    fn log_rule_added(&mut self, what: &str, conf: &EndpointConf) {
+        match &conf.sni {
+            None => {
+                self.change_log
+                    .write(&format!("{} 规则变化 (无 -> {})，已更新", what, conf.remote));
+            }
+            Some(sni) => {
+                self.change_log
+                    .write(&format!("{} 规则变化 (无 -> 兜底 {})，已更新", what, conf.remote));
+                for (name, target) in sni {
+                    self.change_log.write(&format!(
+                        "{} SNI {} 规则变化 (无 -> {})，已更新",
+                        what,
+                        name.to_ascii_lowercase(),
+                        target.remote()
+                    ));
+                }
+            }
+        }
     }
 
     /// Restart an endpoint in place, returns whether it succeeded.

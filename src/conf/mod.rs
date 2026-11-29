@@ -73,6 +73,7 @@ pub struct FullConf {
     #[serde(skip_serializing_if = "ReloadConf::is_empty")]
     pub reload: ReloadConf,
 
+    #[serde(default)]
     pub endpoints: Vec<EndpointConf>,
 }
 

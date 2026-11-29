@@ -13,8 +13,8 @@ SHELL_URL="https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/realm.sh"
 
 BIN="/usr/local/realm/realm"
 CONF="/etc/realm/config.toml"
-CHANGE_LOG="/var/log/realm/change.log"
-DDNS_LOG="/var/log/realm/ddns_change.log"
+CHANGE_LOG="/etc/realm/rule_change.log"
+DDNS_LOG="/etc/realm/ddns_change.log"
 
 [[ $EUID -ne 0 ]] && echo -e "${red}错误: 必须使用 root 用户运行此脚本${plain}" && exit 1
 
@@ -132,7 +132,7 @@ uninstall() {
     rm -f /etc/systemd/system/realm.service
     systemctl daemon-reload
     systemctl reset-failed
-    rm -rf /etc/realm /usr/local/realm /var/log/realm /var/log/realm.tls.log
+    rm -rf /etc/realm /usr/local/realm
     echo ""
     echo -e "卸载成功, 如果你想删除此脚本, 则退出脚本后运行 ${green}rm /usr/bin/realm -f${plain} 进行删除"
     echo ""

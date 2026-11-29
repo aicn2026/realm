@@ -85,6 +85,7 @@ install_conf() {
         sed -i '/^listen_interface = /d' "$CONF"
     fi
     echo -e "${green}已生成配置 ${CONF}${plain}"
+    echo -e "${yellow}默认配置里转发规则是注释占位, 请先编辑 ${CONF} 填入规则, 再执行: realm reload${plain}"
 }
 
 install_service() {
@@ -163,7 +164,7 @@ systemctl restart realm
 sleep 2
 if systemctl is-active --quiet realm; then
     echo -e "${green}realm ${installed_version} 安装完成并已启动, 已设置开机自启${plain}"
-    [[ -f /var/log/realm/change.log ]] && tail -n 3 /var/log/realm/change.log
+    [[ -f /etc/realm/rule_change.log ]] && tail -n 5 /etc/realm/rule_change.log
 else
     echo -e "${red}realm 启动失败, 查看原因: journalctl -u realm -n 30 --no-pager${plain}"
 fi
