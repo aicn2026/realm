@@ -6,10 +6,18 @@ green='\033[0;32m'
 yellow='\033[0;33m'
 plain='\033[0m'
 
-REPO="mouren1988/realm"
+REPO="aicn2026/realm"
 BRANCH="sni-reload"
-INSTALL_URL="https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/install.sh"
-SHELL_URL="https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/realm.sh"
+INSTALL_URLS=(
+    "https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/install.sh"
+    "https://gh-proxy.org/https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/install.sh"
+    "https://cdn.jsdmirror.com/gh/${REPO}@${BRANCH}/deploy/install.sh"
+)
+SHELL_URLS=(
+    "https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/realm.sh"
+    "https://gh-proxy.org/https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/realm.sh"
+    "https://cdn.jsdmirror.com/gh/${REPO}@${BRANCH}/deploy/realm.sh"
+)
 
 BIN="/usr/local/realm/realm"
 CONF="/etc/realm/config.toml"
@@ -60,6 +68,31 @@ check_uninstall() {
 
 log_size() { stat -c%s "$CHANGE_LOG" 2>/dev/null || echo 0; }
 
+download_text() {
+    # usage: download_text OUT URL1 URL2 ...
+    local out="$1"
+    shift
+    local u
+    for u in "$@"; do
+        if curl -fsL --connect-timeout 6 --max-time 30 -o "$out" "$u"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+run_remote_install() {
+    local tmp="/tmp/realm.install.$$"
+    if download_text "$tmp" "${INSTALL_URLS[@]}"; then
+        bash "$tmp" "$@"
+        rm -f "$tmp"
+        return 0
+    fi
+    rm -f "$tmp"
+    echo -e "${red}下载安装脚本失败, 请检查网络 (已尝试 GitHub / gh-proxy / jsdmirror)${plain}"
+    return 1
+}
+
 # 显示 $1 字节之后新增的修改日志
 show_new_log() {
     local before=$1
@@ -71,7 +104,7 @@ show_new_log() {
 }
 
 install() {
-    bash <(curl -Ls "$INSTALL_URL")
+    run_remote_install
     [[ $# == 0 ]] && before_show_menu
 }
 
@@ -81,7 +114,7 @@ update() {
         echo && echo -n -e "输入指定版本(默认最新版): " && read version
     fi
     echo -e "${yellow}更新需要重启 realm, 所有连接会断开一次${plain}"
-    bash <(curl -Ls "$INSTALL_URL") $version
+    run_remote_install "$version"
     [[ $# == 0 ]] && before_show_menu
 }
 
@@ -240,7 +273,7 @@ show_version() {
 }
 
 update_shell() {
-    if curl -fsL -o /usr/bin/realm.new "$SHELL_URL"; then
+    if download_text /usr/bin/realm.new "${SHELL_URLS[@]}"; then
         mv -f /usr/bin/realm.new /usr/bin/realm && chmod +x /usr/bin/realm
         echo -e "${green}升级脚本成功, 请重新运行脚本${plain}" && exit 0
     else

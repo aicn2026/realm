@@ -1,15 +1,20 @@
 #!/bin/bash
 # realm 一键安装 / 更新
-#   bash <(curl -Ls https://raw.githubusercontent.com/mouren1988/realm/sni-reload/deploy/install.sh) [版本号]
+# 国内机器建议:
+#   bash <(curl -Ls https://gh-proxy.org/https://raw.githubusercontent.com/aicn2026/realm/sni-reload/deploy/install.sh) [版本号]
+# 国外机器:
+#   bash <(curl -Ls https://raw.githubusercontent.com/aicn2026/realm/sni-reload/deploy/install.sh) [版本号]
 
 red='\033[0;31m'
 green='\033[0;32m'
 yellow='\033[0;33m'
 plain='\033[0m'
 
-REPO="mouren1988/realm"
+REPO="aicn2026/realm"
 BRANCH="sni-reload"
-RAW="https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy"
+RAW=""
+RELEASE_BASE=""
+API_URL=""
 
 BIN_DIR="/usr/local/realm"
 BIN="${BIN_DIR}/realm"
@@ -37,10 +42,98 @@ install_base() {
     command -v curl >/dev/null 2>&1 || { echo -e "${red}安装 curl 失败${plain}"; exit 1; }
 }
 
+detect_cn_network() {
+    local c
+    for u in \
+        "https://ipinfo.io/country" \
+        "https://myip.ipip.net" \
+        "https://ifconfig.co/country-iso"
+    do
+        c=$(curl -fsL --connect-timeout 3 --max-time 6 "$u" 2>/dev/null | tr -d '\r' | tr '[:lower:]' '[:upper:]')
+        [[ "$c" == "CN" || "$c" == *"中国"* ]] && return 0
+    done
+    return 1
+}
+
+first_ok() {
+    # usage: first_ok PATH URL1 URL2 ...
+    local path="$1"
+    shift
+    local u
+    for u in "$@"; do
+        if curl -fsI --connect-timeout 4 --max-time 8 "${u}${path}" >/dev/null 2>&1; then
+            echo "$u"
+            return 0
+        fi
+    done
+    return 1
+}
+
+fetch_to_file() {
+    # usage: fetch_to_file OUT PATH URL1 URL2 ...
+    local out="$1"
+    local path="$2"
+    shift 2
+    local u
+    for u in "$@"; do
+        if curl -fsL --connect-timeout 6 --max-time 30 -o "$out" "${u}${path}"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+pick_sources() {
+    local raw_github="https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy"
+    local raw_ghproxy="https://gh-proxy.org/https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy"
+    local raw_jsd="https://cdn.jsdmirror.com/gh/${REPO}@${BRANCH}/deploy"
+
+    local release_github="https://github.com/${REPO}/releases/download"
+    local release_ghproxy="https://gh-proxy.org/https://github.com/${REPO}/releases/download"
+
+    local api_github="https://api.github.com/repos/${REPO}/releases/latest"
+    local api_ghproxy="https://gh-proxy.org/https://api.github.com/repos/${REPO}/releases/latest"
+
+    local preferred_raw preferred_release preferred_api
+    if detect_cn_network; then
+        preferred_raw=("$raw_ghproxy" "$raw_jsd" "$raw_github")
+        preferred_release=("$release_ghproxy" "$release_github")
+        preferred_api=("$api_ghproxy" "$api_github")
+        echo -e "${yellow}检测到中国网络, 优先使用加速源下载${plain}"
+    else
+        preferred_raw=("$raw_github" "$raw_ghproxy" "$raw_jsd")
+        preferred_release=("$release_github" "$release_ghproxy")
+        preferred_api=("$api_github" "$api_ghproxy")
+        echo -e "${green}检测到非中国网络, 优先直连 GitHub${plain}"
+    fi
+
+    RAW=$(first_ok "/config.toml" "${preferred_raw[@]}") || RAW="$raw_github"
+    RELEASE_BASE=$(first_ok "/v2.9.6-sni.1/realm-linux-amd64" "${preferred_release[@]}") || RELEASE_BASE="$release_github"
+    API_URL=""
+    local x
+    for x in "${preferred_api[@]}"; do
+        if curl -fsL --connect-timeout 5 --max-time 10 "$x" | grep -q '"tag_name"'; then
+            API_URL="$x"
+            break
+        fi
+    done
+    [[ -z "$API_URL" ]] && API_URL="$api_github"
+
+    echo "配置源: ${RAW}"
+    echo "发布源: ${RELEASE_BASE}"
+}
+
+latest_version() {
+    local x
+    x=$(curl -fsL --connect-timeout 6 --max-time 15 "$API_URL" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+    [[ -n "$x" ]] && { echo "$x"; return 0; }
+    return 1
+}
+
 download_bin() {
     local version="$1"
     if [[ -z "$version" ]]; then
-        version=$(curl -Ls "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+        version=$(latest_version)
         [[ -z "$version" ]] && echo -e "${red}检测 realm 版本失败, 可能是超出 Github API 限制, 请稍后再试或手动指定版本${plain}" && exit 1
         echo -e "${green}检测到最新版本: ${version}, 开始安装...${plain}"
     else
@@ -49,8 +142,14 @@ download_bin() {
     fi
 
     mkdir -p "$BIN_DIR"
-    local url="https://github.com/${REPO}/releases/download/${version}/realm-linux-${arch}"
+    local url="${RELEASE_BASE}/${version}/realm-linux-${arch}"
     if ! curl -fL --progress-bar -o "${BIN}.new" "$url"; then
+        if [[ "$RELEASE_BASE" != "https://github.com/${REPO}/releases/download" ]]; then
+            url="https://github.com/${REPO}/releases/download/${version}/realm-linux-${arch}"
+            curl -fL --progress-bar -o "${BIN}.new" "$url" || true
+        fi
+    fi
+    if [[ ! -s "${BIN}.new" ]]; then
         rm -f "${BIN}.new"
         echo -e "${red}下载 realm ${version} 失败, 请确认版本存在且服务器能访问 Github${plain}"
         exit 1
@@ -71,7 +170,7 @@ install_conf() {
         return
     fi
     mkdir -p /etc/realm
-    if ! curl -fsL -o "$CONF" "${RAW}/config.toml"; then
+    if ! fetch_to_file "$CONF" "/config.toml" "$RAW" "https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy" "https://gh-proxy.org/https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy" "https://cdn.jsdmirror.com/gh/${REPO}@${BRANCH}/deploy"; then
         rm -f "$CONF"
         echo -e "${red}下载配置模板失败${plain}"
         exit 1
@@ -126,7 +225,14 @@ install_shell() {
         echo -e "${yellow}发现旧的 /usr/bin/realm 程序, 已改名为 /usr/bin/realm.old${plain}"
         mv -f /usr/bin/realm /usr/bin/realm.old
     fi
-    curl -fsL -o /usr/bin/realm.new "${RAW}/realm.sh" && mv -f /usr/bin/realm.new /usr/bin/realm && chmod +x /usr/bin/realm
+    if fetch_to_file /usr/bin/realm.new "/realm.sh" "$RAW" "https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy" "https://gh-proxy.org/https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy" "https://cdn.jsdmirror.com/gh/${REPO}@${BRANCH}/deploy"; then
+        mv -f /usr/bin/realm.new /usr/bin/realm
+        chmod +x /usr/bin/realm
+    else
+        rm -f /usr/bin/realm.new
+        echo -e "${red}下载管理脚本失败${plain}"
+        exit 1
+    fi
 }
 
 show_usage() {
@@ -154,6 +260,7 @@ show_usage() {
 }
 
 install_base
+pick_sources
 download_bin "$1"
 install_conf
 install_service
