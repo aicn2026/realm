@@ -175,14 +175,8 @@ install_conf() {
         echo -e "${red}下载配置模板失败${plain}"
         exit 1
     fi
-    # 换成本机的出网网卡
-    local dev
-    dev=$(ip route get 1.1.1.1 2>/dev/null | grep -oP 'dev \K\S+')
-    if [[ -n "$dev" ]]; then
-        sed -i "s/^listen_interface = \"eth0\"/listen_interface = \"${dev}\"/" "$CONF"
-    else
-        sed -i '/^listen_interface = /d' "$CONF"
-    fi
+    # 多机网卡名不同, 统一去掉 listen_interface, 用 0.0.0.0 监听
+    sed -i '/^[[:space:]]*listen_interface[[:space:]]*=/d' "$CONF"
     echo -e "${green}已生成配置 ${CONF}${plain}"
     echo -e "${yellow}默认配置里转发规则是注释占位, 请先编辑 ${CONF} 填入规则, 再执行: realm reload${plain}"
 }
