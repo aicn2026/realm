@@ -1,9 +1,10 @@
 [[endpoints]]
-# 多 IP 机器在本机改 listen; 批量同步会沿用本机 listen / listen_interface
+# 多 IP 在本机改 listen / listen_interface; 批量同步只替换下面标记之间的规则
 listen = "0.0.0.0:443"
 remote = "meeting.tencent.com:443"
 sni_timeout = 3
 
+# >>> REALM SYNC BEGIN <<<
 [endpoints.sni]
 # 示例 SNI 规则（按需替换）
 # "cdn1.meeting.tencent.com" = "127.0.0.1:1001"
@@ -13,6 +14,7 @@ sni_timeout = 3
 # [[endpoints]]
 # listen = "0.0.0.0:10000"
 # remote = "127.0.0.1:10000"
+# <<< REALM SYNC END <<<
 
 [log]
 level = "error"
