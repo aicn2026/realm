@@ -1,5 +1,5 @@
 [[endpoints]]
-# 统一用 0.0.0.0, 不要写 listen_interface (多机网卡名不同, 批量同步会忽略该字段)
+# 多 IP 机器在本机改 listen; 批量同步会沿用本机 listen / listen_interface
 listen = "0.0.0.0:443"
 remote = "meeting.tencent.com:443"
 sni_timeout = 3
